@@ -1,534 +1,586 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
-import axios from 'axios';
-import { ReactFlow, Background, Controls, useNodesState, useEdgesState, Handle, Position } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import { Clock, BookOpen, Code, Trophy, Share2, Globe, CheckCircle2, ChevronRight, Layout, Heart, X, ExternalLink, ShieldCheck, Copy, BookmarkPlus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import api, { errorMessage } from '../lib/api';
+import { clearDraft, readDraft } from '../lib/draft';
+import { GOAL_LABEL, durationLabel } from '../lib/options';
+import usePageTitle from '../lib/usePageTitle';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../components/Toast';
+import ProgressBar from '../components/ProgressBar';
+import {
+    IconBook, IconBookmark, IconCheck, IconChevronDown, IconCode, IconExternal, IconFlag,
+    IconGlobe, IconHeart, IconLink, IconLock, IconPrinter, IconTrash,
+} from '../components/Icons';
 
-// Custom Node Component - Premium Gold/Black Theme
-const CustomNode = ({ data, selected }) => {
-    const isConcept = data.type === 'Concept';
-    const isProject = data.type === 'Project';
-    const isMilestone = data.type === 'Milestone';
+const STEP_TYPES = {
+    Concept: { label: 'Learn', Icon: IconBook },
+    Project: { label: 'Build', Icon: IconCode },
+    Milestone: { label: 'Checkpoint', Icon: IconFlag },
+};
 
-    // Node Styles
-    let containerClass = "w-80 rounded-xl p-5 shadow-2xl transition-all duration-300 ";
-    let iconClass = "";
+const RESOURCE_LABELS = {
+    docs: 'Docs', course: 'Course', video: 'Video', article: 'Article', book: 'Book',
+    practice: 'Practice', tool: 'Tool', search: 'Search',
+};
 
-    // Selection Halo
-    if (selected) {
-        containerClass += "ring-2 ring-primary ring-offset-2 ring-offset-black scale-105 ";
-    } else {
-        containerClass += "hover:scale-[1.02] ";
+// Older roadmaps were saved without validation, so never render a non-http(s) link.
+const safeHref = (url) => {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+    } catch {
+        return null;
     }
+};
 
-    if (isConcept) {
-        containerClass += "bg-card border border-primary/20 hover:border-primary/50";
-        iconClass = "text-primary";
-    } else if (isProject) {
-        containerClass += "bg-gray-900/80 backdrop-blur-md border border-white/10 hover:border-white/30";
-        iconClass = "text-white";
-    } else if (isMilestone) {
-        containerClass += "bg-gradient-to-br from-primary/10 to-primary/5 border border-primary text-white";
-        iconClass = "text-primary";
+const hostOf = (url) => {
+    try {
+        return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+        return '';
     }
+};
 
-    const Icon = isProject ? Code : isMilestone ? Trophy : BookOpen;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+const formatDate = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null);
+
+const Meta = ({ label, children }) => (
+    <div>
+        <dt className="eyebrow">{label}</dt>
+        <dd className="mt-1 text-sm text-gray-100">{children}</dd>
+    </div>
+);
+
+const Resource = ({ resource }) => {
+    const href = safeHref(resource.url);
+    if (!href) return null;
+    const title = resource.title || resource.label || hostOf(href);
     return (
-        <div className={containerClass}>
-            <Handle type="target" position={Position.Top} className="!bg-gray-500 !w-2 !h-2" />
-
-            <div className="flex items-center justify-between mb-3">
-                <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded border ${isMilestone ? 'border-primary/30 bg-primary/10 text-primary' : 'border-white/10 bg-white/5 text-gray-400'}`}>
-                    {data.type}
+        <li>
+            <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-start gap-3 px-3 py-2.5 transition-colors hover:bg-raised">
+                <span className="mt-0.5 w-16 shrink-0 font-mono text-[10px] uppercase tracking-wider text-faint">
+                    {RESOURCE_LABELS[resource.type] || 'Link'}
                 </span>
-                <span className="text-gray-500 text-xs font-mono flex items-center gap-1">
-                    <Clock size={10} /> {data.time_allocation || data.time}
+                <span className="min-w-0 flex-1">
+                    <span className="block text-sm text-gray-100">{title}</span>
+                    <span className="block truncate text-xs text-faint">
+                        {resource.source || hostOf(href)}
+                        {resource.verified && <span className="text-muted"> · link checked</span>}
+                    </span>
                 </span>
-            </div>
-
-            <div className="flex gap-4">
-                <div className={`mt-1 p-2.5 rounded-lg bg-black/40 h-fit border border-white/5`}>
-                    <Icon size={18} className={iconClass} />
-                </div>
-                <div>
-                    <h3 className={`font-heading font-bold text-base mb-1.5 leading-tight ${isMilestone ? 'text-primary' : 'text-gray-100'}`}>
-                        {data.label}
-                    </h3>
-                    <p className="text-gray-400 text-xs leading-relaxed line-clamp-2 font-medium">
-                        {data.description}
-                    </p>
-                </div>
-            </div>
-
-            {/* Click Hint */}
-            <div className="mt-3 flex justify-end">
-                <span className="text-[10px] text-primary/50 uppercase tracking-widest flex items-center gap-1">
-                    Details <ChevronRight size={10} />
-                </span>
-            </div>
-
-            <Handle type="source" position={Position.Bottom} className="!bg-gray-500 !w-2 !h-2" />
-        </div>
+                <IconExternal size={14} className="mt-0.5 text-faint" />
+            </a>
+        </li>
     );
 };
 
-const nodeTypes = {
-    custom: CustomNode,
+const Step = ({ step, index, open, done, canTrack, onToggleOpen, onToggleDone }) => {
+    const type = STEP_TYPES[step.type] || STEP_TYPES.Concept;
+    const topics = Array.isArray(step.topics) ? step.topics : [];
+    const resources = Array.isArray(step.resources) ? step.resources : [];
+    const notes = step.detailedNotes || step.detailed_notes;
+    const outcome = step.outcomes || step.outcome;
+    const isMilestone = step.type === 'Milestone';
+
+    return (
+        <li className="relative pb-3 pl-12 last:pb-0">
+            <span className="absolute bottom-0 left-[15px] top-0 w-px bg-line print:hidden" aria-hidden="true" />
+            <button
+                type="button"
+                onClick={() => onToggleDone(index)}
+                disabled={!canTrack}
+                aria-label={done ? `Mark step ${index + 1} as not done` : `Mark step ${index + 1} as done`}
+                aria-pressed={done}
+                className={`absolute left-0 top-4 grid h-8 w-8 place-items-center rounded-full border font-mono text-xs transition-colors disabled:cursor-default ${
+                    done
+                        ? 'border-primary bg-primary text-dark'
+                        : isMilestone
+                            ? 'border-primary/60 bg-dark text-primary hover:border-primary'
+                            : 'border-line-strong bg-dark text-muted hover:border-primary/60 hover:text-white'
+                }`}
+            >
+                {done ? <IconCheck size={15} /> : index + 1}
+            </button>
+
+            <article className={`rounded-lg border transition-colors ${open ? 'border-line-strong bg-card' : 'border-line bg-card/50 hover:border-line-strong'}`}>
+                <button type="button" onClick={() => onToggleOpen(index)} aria-expanded={open} className="flex w-full items-start gap-3 p-4 text-left">
+                    <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className={`eyebrow flex items-center gap-1.5 ${isMilestone ? 'text-primary' : ''}`}>
+                                <type.Icon size={13} /> {type.label}
+                            </span>
+                            {(step.time_allocation || step.time) && (
+                                <span className="font-mono text-xs text-faint">{step.time_allocation || step.time}</span>
+                            )}
+                        </span>
+                        <span className={`mt-1.5 block font-heading text-[17px] font-medium leading-snug ${done ? 'text-muted line-through decoration-faint' : 'text-white'}`}>
+                            {step.title}
+                        </span>
+                        {!open && step.description && <span className="mt-1 line-clamp-2 block text-sm text-muted print:hidden">{step.description}</span>}
+                    </span>
+                    <IconChevronDown size={18} className={`mt-1 text-faint transition-transform print:hidden ${open ? 'rotate-180' : ''}`} />
+                </button>
+
+                <div className={`${open ? 'block' : 'hidden'} space-y-5 border-t border-line px-4 pb-5 pt-4 print:block`}>
+                    {step.description && <p className="text-sm leading-relaxed text-gray-200">{step.description}</p>}
+
+                    {topics.length > 0 && (
+                        <div>
+                            <h4 className="eyebrow mb-2">What to cover</h4>
+                            <ul className="space-y-1.5 text-sm text-gray-200">
+                                {topics.map((t) => (
+                                    <li key={t} className="flex gap-2.5">
+                                        <span className="mt-[0.55rem] h-1 w-1 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                                        {t}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+
+                    {notes && (
+                        <div>
+                            <h4 className="eyebrow mb-2">How to approach it</h4>
+                            <p className="text-sm leading-relaxed text-gray-300">{notes}</p>
+                        </div>
+                    )}
+
+                    {outcome && (
+                        <div>
+                            <h4 className="eyebrow mb-2">When you are done</h4>
+                            <p className="text-sm leading-relaxed text-gray-300">{outcome}</p>
+                        </div>
+                    )}
+
+                    {resources.length > 0 && (
+                        <div>
+                            <h4 className="eyebrow mb-2">Resources</h4>
+                            <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
+                                {resources.map((r, i) => <Resource key={`${r.url}-${i}`} resource={r} />)}
+                            </ul>
+                        </div>
+                    )}
+
+                    {canTrack && (
+                        <button type="button" onClick={() => onToggleDone(index)} className={`btn print:hidden ${done ? 'btn-secondary' : 'btn-primary'}`}>
+                            {done ? 'Mark as not done' : <><IconCheck size={15} /> Mark as done</>}
+                        </button>
+                    )}
+                </div>
+            </article>
+        </li>
+    );
 };
 
 const RoadmapView = () => {
     const { id } = useParams();
-    const location = useLocation();
-
-    // Data State
-    const [roadmap, setRoadmap] = useState(location.state?.roadmap || null);
-    const [loading, setLoading] = useState(!location.state?.roadmap);
-    const { currentUser } = useAuth();
-
-    // UI State
-    const [selectedNode, setSelectedNode] = useState(null);
-    const [isSaved, setIsSaved] = useState(false);
-    const [isLiked, setIsLiked] = useState(false);
-
-    // React Flow State
-    const [nodes, setNodes, onNodesChange] = useNodesState([]);
-    const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+    const isPreview = id === 'preview';
     const navigate = useNavigate();
+    const toast = useToast();
+    const { currentUser, login } = useAuth();
+
+    const [roadmap, setRoadmap] = useState(null);
+    const [draft, setDraft] = useState(null);
+    const [loadError, setLoadError] = useState(null);
+    const [completed, setCompleted] = useState([]);
+    const [expanded, setExpanded] = useState(() => new Set());
+    const [busy, setBusy] = useState(null);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const pendingSave = useRef(null);
+
+    usePageTitle(roadmap?.title || (isPreview ? 'Draft roadmap' : 'Roadmap'));
+
+    const openFirstUnfinished = (steps, done) => {
+        const first = steps.findIndex((_, i) => !done.includes(i));
+        setExpanded(new Set([first === -1 ? 0 : first]));
+    };
 
     useEffect(() => {
-        // If preview mode, data MUST be in state
-        if (id === 'preview') {
-            if (location.state?.roadmap) {
-                setRoadmap(location.state.roadmap);
-                setLoading(false);
-            } else {
-                // Invalid preview access
-                navigate('/');
+        if (isPreview) {
+            const saved = readDraft();
+            if (!saved?.roadmap?.steps) {
+                navigate('/create', { replace: true });
+                return undefined;
             }
-            return;
+            setDraft(saved);
+            setRoadmap(saved.roadmap);
+            openFirstUnfinished(saved.roadmap.steps, []);
+            return undefined;
         }
 
-        // Standard Fetch for existing IDs
-        if (location.state?.roadmap && !roadmap?.steps) return;
+        let cancelled = false;
+        setLoadError(null);
+        api.get(`/roadmaps/${id}`)
+            .then((res) => {
+                if (cancelled) return;
+                const data = res.data;
+                setRoadmap(data);
+                setCompleted(data.completed || []);
+                openFirstUnfinished(data.steps || [], data.completed || []);
 
-        const fetchRoadmap = async () => {
-            if (location.state?.roadmap) {
-                setLoading(false);
-                return;
-            }
-            try {
-                const res = await axios.get(`/api/roadmaps/${id}`);
-                setRoadmap(res.data);
-            } catch (err) {
-                console.error("Failed to fetch roadmap", err);
-            } finally {
-                setLoading(false);
-            }
-        };
-        fetchRoadmap();
-    }, [id, location.state, navigate]);
-
-    // View Counting (Skip for preview)
-    useEffect(() => {
-        if (id === 'preview') return;
-
-        const incrementView = async () => {
-            try {
-                await axios.post(`/api/roadmaps/${id}/view`);
-            } catch (err) {
-                // console.error("Failed to track view", err);
-            }
-        };
-        incrementView();
-    }, [id]);
-
-    useEffect(() => {
-        if (currentUser && roadmap) {
-            if (roadmap.likedBy) setIsLiked(roadmap.likedBy.includes(currentUser.uid));
-            if (roadmap.savedBy) setIsSaved(roadmap.savedBy.includes(currentUser.uid));
-        }
-    }, [currentUser, roadmap]);
-
-    // Graph Generation Effect
-    useEffect(() => {
-        if (!roadmap?.steps) return;
-
-        const newNodes = [];
-        const newEdges = [];
-        let yPos = 0;
-        const xPos = 0; // Centered
-
-        roadmap.steps.forEach((step, index) => {
-            // Node
-            const nodeId = `node-${index}`;
-            newNodes.push({
-                id: nodeId,
-                type: 'custom',
-                position: { x: xPos, y: yPos },
-                data: {
-                    ...step,
-                    label: step.title, // Ensure label exists
-                    type: step.type || 'Concept'
+                const viewedKey = `viewed:${id}`;
+                if (data.isPublic && !data.isOwner && !sessionStorage.getItem(viewedKey)) {
+                    sessionStorage.setItem(viewedKey, '1');
+                    api.post(`/roadmaps/${id}/view`).catch(() => {});
                 }
+            })
+            .catch((err) => {
+                if (!cancelled) setLoadError(err.response?.status === 404 ? 'notfound' : errorMessage(err));
             });
+        return () => {
+            cancelled = true;
+        };
+    }, [id, isPreview, currentUser?.uid, navigate]);
 
-            // Edge (Connect to previous)
-            if (index > 0) {
-                newEdges.push({
-                    id: `edge-${index}`,
-                    source: `node-${index - 1}`,
-                    target: nodeId,
-                    type: 'default',
-                    animated: true,
-                    style: { stroke: '#ffffff', strokeWidth: 2, opacity: 0.5 }
-                });
-            }
+    useEffect(() => {
+        if (!confirmDelete) return undefined;
+        const timer = setTimeout(() => setConfirmDelete(false), 4000);
+        return () => clearTimeout(timer);
+    }, [confirmDelete]);
 
-            // Increment Y Position
-            yPos += 200; // Vertical spacing
+    const persistProgress = useCallback((next) => {
+        api.put(`/roadmaps/${id}/progress`, { completed: next })
+            .then((res) => {
+                if (res.data.savedByMe) setRoadmap((r) => (r && !r.savedByMe ? { ...r, savedByMe: true } : r));
+            })
+            .catch((err) => toast(errorMessage(err, "Couldn't save your progress."), 'error'));
+    }, [id, toast]);
+
+    // Progress is saved shortly after the last click; a pending save is flushed when leaving the page.
+    useEffect(() => () => {
+        if (pendingSave.current) {
+            clearTimeout(pendingSave.current.timer);
+            persistProgress(pendingSave.current.next);
+        }
+    }, [persistProgress]);
+
+    const signIn = async () => {
+        try {
+            return await login();
+        } catch (err) {
+            toast(err.message, 'error');
+            return null;
+        }
+    };
+
+    const steps = useMemo(() => roadmap?.steps || [], [roadmap]);
+    const phases = useMemo(() => {
+        const groups = [];
+        steps.forEach((step, index) => {
+            const last = groups[groups.length - 1];
+            if (last && last.name === (step.phase || null)) last.items.push(index);
+            else groups.push({ name: step.phase || null, items: [index] });
+        });
+        return groups;
+    }, [steps]);
+
+    const canTrack = !isPreview && Boolean(currentUser);
+
+    const toggleOpen = (index) =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
         });
 
-        // Add "Start" and "End" nodes optionally, or just keep it simple
-
-        setNodes(newNodes);
-        setEdges(newEdges);
-    }, [roadmap, setNodes, setEdges]);
-
-    // Handlers
-    const onNodeClick = useCallback((event, node) => {
-        setSelectedNode(node.data);
-    }, []);
-
-    const handlePublish = async () => {
-        if (!currentUser) return;
-        try {
-            const token = await currentUser.getIdToken();
-            await axios.post(`/api/roadmaps/${id}/publish`, {}, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            setRoadmap(prev => ({ ...prev, isPublic: true }));
-            alert("Roadmap Posted to Community!");
-        } catch (err) {
-            console.error("Failed to publish", err);
-            alert("Failed to publish.");
-        }
-    };
-
-    const handleLike = async () => {
+    const toggleDone = async (index) => {
+        if (isPreview) return;
         if (!currentUser) {
-            alert("Please login to like roadmaps.");
+            await signIn();
             return;
         }
-        try {
-            const token = await currentUser.getIdToken();
-            const res = await axios.post(`/api/roadmaps/${id}/like`, {}, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+        const wasDone = completed.includes(index);
+        const next = wasDone ? completed.filter((i) => i !== index) : [...completed, index].sort((a, b) => a - b);
+        setCompleted(next);
 
-            // Optimistic Update
-            setRoadmap(prev => ({
-                ...prev,
-                likes: prev.likes + (res.data.liked ? 1 : -1)
-            }));
-            setIsLiked(res.data.liked);
+        if (!wasDone) {
+            const following = steps.findIndex((_, i) => i > index && !next.includes(i));
+            setExpanded((prev) => {
+                const open = new Set(prev);
+                open.delete(index);
+                if (following !== -1) open.add(following);
+                return open;
+            });
+        }
+
+        if (pendingSave.current) clearTimeout(pendingSave.current.timer);
+        const timer = setTimeout(() => {
+            pendingSave.current = null;
+            persistProgress(next);
+        }, 500);
+        pendingSave.current = { timer, next };
+    };
+
+    const saveToAccount = async () => {
+        if (!currentUser && !(await signIn())) return;
+        setBusy('save');
+        try {
+            const res = await api.post('/save', { roadmap: draft.roadmap, signature: draft.signature, issuedAt: draft.issuedAt });
+            clearDraft();
+            toast('Saved to your roadmaps.');
+            navigate(`/roadmap/${res.data.id}`, { replace: true });
         } catch (err) {
-            console.error("Failed to like", err);
-            const msg = err.response?.data?.error || err.message;
-            alert(`Failed to like: ${msg}`);
+            toast(errorMessage(err, "Couldn't save this roadmap."), 'error');
+        } finally {
+            setBusy(null);
         }
     };
 
-    const handleBookmark = async () => {
-        if (!currentUser) {
-            alert("Please login to save roadmaps.");
+    const discard = () => {
+        clearDraft();
+        navigate('/create');
+    };
+
+    const toggleVisibility = async () => {
+        setBusy('publish');
+        try {
+            const res = await api.post(`/roadmaps/${id}/publish`, { isPublic: !roadmap.isPublic });
+            setRoadmap((r) => ({ ...r, isPublic: res.data.isPublic }));
+            toast(res.data.isPublic ? 'Published. It now shows on Explore.' : 'Made private. Only you can open it now.');
+        } catch (err) {
+            toast(errorMessage(err), 'error');
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const toggleLike = async () => {
+        if (!currentUser && !(await signIn())) return;
+        try {
+            const res = await api.post(`/roadmaps/${id}/like`);
+            setRoadmap((r) => ({ ...r, likedByMe: res.data.liked, likes: res.data.likes }));
+        } catch (err) {
+            toast(errorMessage(err), 'error');
+        }
+    };
+
+    const toggleSave = async () => {
+        if (!currentUser && !(await signIn())) return;
+        try {
+            const res = await api.post(`/roadmaps/${id}/bookmark`);
+            setRoadmap((r) => ({ ...r, savedByMe: res.data.saved }));
+            toast(res.data.saved ? 'Saved to your roadmaps.' : 'Removed from your saved roadmaps.');
+        } catch (err) {
+            toast(errorMessage(err), 'error');
+        }
+    };
+
+    const remove = async () => {
+        if (!confirmDelete) {
+            setConfirmDelete(true);
             return;
         }
+        setBusy('delete');
         try {
-            const token = await currentUser.getIdToken();
-            const res = await axios.post(`/api/roadmaps/${id}/bookmark`, {}, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            setIsSaved(res.data.saved);
-            // alert(res.data.message); 
+            await api.delete(`/roadmaps/${id}`);
+            toast('Roadmap deleted.');
+            navigate('/profile', { replace: true });
         } catch (err) {
-            console.error("Failed to bookmark", err);
-            alert("Failed to save to profile.");
+            toast(errorMessage(err), 'error');
+            setBusy(null);
         }
     };
 
-    const handleDelete = async () => {
-        if (!currentUser) return;
-        if (!window.confirm("Are you sure you want to delete this roadmap? This cannot be undone.")) return;
-
+    const copyLink = async () => {
+        const url = `${window.location.origin}/roadmap/${id}`;
         try {
-            const token = await currentUser.getIdToken();
-            await axios.delete(`/api/roadmaps/${id}`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            alert("Roadmap deleted.");
-            navigate('/profile');
-        } catch (err) {
-            console.error("Failed to delete", err);
-            alert("Failed to delete roadmap.");
+            await navigator.clipboard.writeText(url);
+            toast(roadmap.isPublic ? 'Link copied.' : 'Link copied. Only you can open it until you publish it.');
+        } catch {
+            toast(url);
         }
     };
 
-    const copyLink = () => {
-        navigator.clipboard.writeText(window.location.href);
-        alert("Link copied!");
-    };
+    if (loadError) {
+        return (
+            <div className="mx-auto max-w-xl px-4 py-24 text-center">
+                <h1 className="text-3xl font-medium">{loadError === 'notfound' ? 'Roadmap not found' : 'Could not load this roadmap'}</h1>
+                <p className="mt-3 text-muted">
+                    {loadError === 'notfound'
+                        ? 'It may have been deleted, or it is private and you are not signed in as its owner.'
+                        : loadError}
+                </p>
+                <div className="mt-8 flex justify-center gap-3">
+                    {!currentUser && loadError === 'notfound' && <button type="button" onClick={signIn} className="btn btn-secondary">Sign in</button>}
+                    <Link to="/browse" className="btn btn-primary">Explore roadmaps</Link>
+                </div>
+            </div>
+        );
+    }
 
-    if (loading) return <div className="min-h-screen flex items-center justify-center text-white"><Clock className="animate-spin mr-2" /> Loading...</div>;
-    if (!roadmap || !roadmap.steps) return (
-        <div className="min-h-screen flex flex-col items-center justify-center text-white gap-4">
-            <h2 className="text-xl font-bold text-red-400">Roadmap Generation Failed</h2>
-            <p className="text-gray-400">The AI response was incomplete. Please check your API Key quota and try again.</p>
-            <button
-                onClick={() => navigate('/')}
-                className="px-6 py-2 bg-white/10 hover:bg-white/20 rounded-xl transition-all"
-            >
-                Go Back
-            </button>
-        </div>
-    );
+    if (!roadmap) {
+        return (
+            <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-12" aria-busy="true">
+                <div>
+                    <div className="skeleton h-3 w-32" />
+                    <div className="skeleton mt-4 h-8 w-full" />
+                    <div className="skeleton mt-2 h-8 w-2/3" />
+                    <div className="skeleton mt-6 h-20 w-full" />
+                </div>
+                <div className="mt-10 space-y-3 lg:mt-0">
+                    {Array.from({ length: 5 }, (_, i) => <div key={i} className="skeleton h-20 w-full" />)}
+                </div>
+            </div>
+        );
+    }
 
-    const isOwner = currentUser?.uid === roadmap.authorId;
+    const doneCount = completed.filter((i) => i < steps.length).length;
+    const allOpen = expanded.size === steps.length;
+    const checkedOn = formatDate(roadmap.linksCheckedAt);
 
     return (
-        <div className="flex h-[calc(100vh-80px)] overflow-hidden bg-dark relative">
-
-            {/* LEFT SIDEBAR - Meta & Actions */}
-            <div className="w-80 border-r border-white/5 bg-dark/50 backdrop-blur-xl p-6 flex flex-col z-20 shadow-2xl relative">
-
-                {/* Scrollable Content */}
-                <div className="flex-1 overflow-y-auto -mr-3 pr-3 custom-scrollbar">
-                    {/* Header */}
-                    <div className="mb-8">
-                        <div className="flex items-center gap-2 mb-4">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-widest border ${roadmap.level === 'Beginner' ? 'border-green-500/30 text-green-400' :
-                                roadmap.level === 'Intermediate' ? 'border-yellow-500/30 text-yellow-400' :
-                                    'border-red-500/30 text-red-400'
-                                }`}>
-                                {roadmap.level}
-                            </span>
-                        </div>
-
-                        <h1 className="text-2xl font-heading font-bold text-white mb-2 leading-tight">
-                            {roadmap.title}
-                        </h1>
-                        <div className="flex items-center gap-4 text-xs text-gray-500 font-mono uppercase tracking-widest mt-4">
-                            <span className="flex items-center gap-1"><Clock size={12} /> {roadmap.estimated_total_time}</span>
-                            <span className="flex items-center gap-1 text-primary"><Heart size={12} /> {roadmap.likes || 0} Likes</span>
+        <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-12">
+            <aside className="lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:self-start lg:overflow-y-auto lg:pr-2 print:static print:max-h-none">
+                {isPreview && (
+                    <div className="mb-8 rounded-lg border border-primary/40 bg-primary/5 p-4 print:hidden">
+                        <p className="font-medium text-white">Draft, not saved yet</p>
+                        <p className="mt-1 text-sm text-muted">Save it to keep it, track your progress and share it.</p>
+                        <div className="mt-4 flex gap-2">
+                            <button type="button" onClick={saveToAccount} disabled={busy === 'save'} className="btn btn-primary flex-1">
+                                {busy === 'save' ? 'Saving…' : 'Save roadmap'}
+                            </button>
+                            <button type="button" onClick={discard} className="btn btn-ghost">Discard</button>
                         </div>
                     </div>
+                )}
 
-                    {/* Description */}
-                    <p className="text-sm text-gray-400 leading-relaxed font-light mb-8 border-b border-white/5 pb-8">
-                        {roadmap.description}
-                    </p>
-                </div>
+                <p className="eyebrow flex flex-wrap items-center gap-2">
+                    <span>{roadmap.level}</span>
+                    {roadmap.goal && GOAL_LABEL[roadmap.goal] && <><span aria-hidden="true">·</span><span>{GOAL_LABEL[roadmap.goal]}</span></>}
+                    {!isPreview && roadmap.isOwner && (
+                        <span className="ml-auto flex items-center gap-1 normal-case tracking-normal text-faint">
+                            {roadmap.isPublic ? <><IconGlobe size={12} /> Public</> : <><IconLock size={12} /> Private</>}
+                        </span>
+                    )}
+                </p>
+                <h1 className="mt-3 text-3xl font-medium leading-tight">{roadmap.title}</h1>
+                {roadmap.description && <p className="mt-4 leading-relaxed text-muted">{roadmap.description}</p>}
 
-                {/* Fixed Actions API                    {/* CONDITIONAL ACTION BUTTONS */}
-                {id === 'preview' ? (
-                    /* PREVIEW MODE ACTIONS */
-                    <div className="mt-auto pt-6 border-t border-white/10">
-                        <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-xl p-4 mb-4 text-center">
-                            <p className="text-yellow-500 font-bold text-sm mb-1">PREVIEW MODE</p>
-                            <p className="text-gray-400 text-xs">This roadmap is not saved yet.</p>
-                        </div>
+                <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-line py-5">
+                    <Meta label="Total time">{roadmap.totalHours ? `${roadmap.totalHours} hours` : roadmap.estimated_total_time || 'Flexible'}</Meta>
+                    {roadmap.durationDays ? (
+                        <Meta label="Pace">{durationLabel(roadmap.durationDays)}, {roadmap.hoursPerDay} h a day</Meta>
+                    ) : (
+                        <Meta label="Steps">{steps.length}</Meta>
+                    )}
+                    {roadmap.durationDays && <Meta label="Steps">{steps.length}</Meta>}
+                    {!isPreview && roadmap.isPublic && (
+                        <Meta label="Activity">{plural(roadmap.likes || 0, 'like')} · {plural(roadmap.views || 0, 'view')}</Meta>
+                    )}
+                    {!isPreview && !roadmap.isOwner && roadmap.authorName && <Meta label="Shared by">{roadmap.authorName}</Meta>}
+                </dl>
 
-                        <button
-                            onClick={async () => {
-                                if (!currentUser) {
-                                    alert("Please login to save.");
-                                    return;
-                                }
-                                try {
-                                    // Save to DB
-                                    const res = await axios.post('/api/save', {
-                                        roadmap: roadmap,
-                                        userId: currentUser.uid
-                                    });
-                                    // Redirect to real URL
-                                    navigate(`/roadmap/${res.data.id}`, { replace: true });
-                                } catch (err) {
-                                    alert("Failed to save roadmap.");
-                                }
-                            }}
-                            className="w-full py-4 rounded-xl font-bold text-sm tracking-wide bg-primary hover:bg-secondary text-black shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2"
-                        >
-                            <CheckCircle2 size={18} /> SAVE TO PROFILE
-                        </button>
+                {canTrack && (
+                    <ProgressBar done={doneCount} total={steps.length} className="mt-5 print:hidden" />
+                )}
 
-                        <button
-                            onClick={() => navigate('/')}
-                            className="w-full py-3 mt-3 rounded-xl font-bold text-sm tracking-wide text-gray-500 hover:text-white transition-all"
-                        >
-                            DISCARD
-                        </button>
-                    </div>
-                ) : (
-                    /* NORMAL MODE ACTIONS */
-                    <div className="mt-auto space-y-3 pt-6 border-t border-white/10">
-                        {isOwner ? (
-                            <>
-                                <button
-                                    onClick={handlePublish}
-                                    disabled={roadmap.isPublic}
-                                    className={`w-full py-3 rounded-xl font-bold text-sm tracking-wide transition-all flex items-center justify-center gap-2 ${roadmap.isPublic
-                                        ? 'bg-primary/10 text-primary border border-primary/20 cursor-default'
-                                        : 'bg-white text-black hover:bg-gray-200 border border-white'
-                                        }`}
-                                >
-                                    {roadmap.isPublic ? <Globe size={16} /> : <Share2 size={16} />}
-                                    {roadmap.isPublic ? "PUBLISHED (PUBLIC)" : "POST TO COMMUNITY"}
+                {!isPreview && (
+                    <div className="mt-6 space-y-2 print:hidden">
+                        {roadmap.isOwner ? (
+                            <button type="button" onClick={toggleVisibility} disabled={busy === 'publish'} className="btn btn-secondary w-full">
+                                {roadmap.isPublic ? <><IconLock size={15} /> Make private</> : <><IconGlobe size={15} /> Publish to Explore</>}
+                            </button>
+                        ) : currentUser ? (
+                            <div className="flex gap-2">
+                                <button type="button" onClick={toggleSave} aria-pressed={Boolean(roadmap.savedByMe)} className={`btn flex-1 ${roadmap.savedByMe ? 'btn-secondary' : 'btn-primary'}`}>
+                                    <IconBookmark size={15} filled={roadmap.savedByMe} /> {roadmap.savedByMe ? 'Saved' : 'Save'}
                                 </button>
-
-                                <button
-                                    onClick={handleDelete}
-                                    className="w-full py-3 rounded-xl font-bold text-sm tracking-wide transition-all flex items-center justify-center gap-2 border border-red-500/30 text-red-400 hover:bg-red-500/10 hover:border-red-500 mt-2"
-                                >
-                                    <Trash2 size={16} /> DELETE ROADMAP
+                                <button type="button" onClick={toggleLike} aria-pressed={Boolean(roadmap.likedByMe)} className="btn btn-secondary">
+                                    <IconHeart size={15} filled={roadmap.likedByMe} className={roadmap.likedByMe ? 'text-primary' : ''} /> {roadmap.likes || 0}
                                 </button>
-                            </>
+                            </div>
                         ) : (
-                            currentUser && (
-                                <button
-                                    onClick={handleBookmark}
-                                    className={`w-full py-3 rounded-xl font-bold text-sm tracking-wide transition-all flex items-center justify-center gap-2 ${isSaved
-                                        ? 'bg-green-500/20 text-green-400 border border-green-500/50'
-                                        : 'bg-white text-black hover:bg-gray-200 shadow-lg shadow-white/5'
-                                        }`}
-                                >
-                                    {isSaved ? <CheckCircle2 size={16} /> : <BookmarkPlus size={16} />}
-                                    {isSaved ? "SAVED IN PROFILE" : "SAVE TO PROFILE"}
-                                </button>
-                            )
+                            <button type="button" onClick={signIn} className="btn btn-primary w-full">Sign in to save and track progress</button>
                         )}
 
-                        <button
-                            onClick={copyLink}
-                            className="w-full py-3 rounded-xl font-bold text-xs tracking-wide text-gray-500 hover:text-white transition-all flex items-center justify-center gap-2"
-                        >
-                            <Share2 size={14} /> SHARE LINK
-                        </button>
-                    </div>
-                )}
-            </div>
+                        <div className="flex gap-2">
+                            <button type="button" onClick={copyLink} className="btn btn-ghost flex-1"><IconLink size={15} /> Copy link</button>
+                            <button type="button" onClick={() => window.print()} className="btn btn-ghost flex-1"><IconPrinter size={15} /> Print</button>
+                        </div>
 
-            {/* GRAPH CANVAS */}
-            <div className="flex-1 h-full bg-dark relative">
-                {/* Dotted Grid */}
-                <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1px,transparent_1px)] bg-[size:20px_20px]"></div>
-
-                <ReactFlow
-                    nodes={nodes}
-                    edges={edges}
-                    onNodesChange={onNodesChange}
-                    onEdgesChange={onEdgesChange}
-                    onNodeClick={onNodeClick}
-                    nodeTypes={nodeTypes}
-                    fitView
-                    minZoom={0.5}
-                    maxZoom={1.5}
-                    attributionPosition="bottom-right"
-                    proOptions={{ hideAttribution: true }}
-                    style={{ width: '100%', height: '100%' }}
-                >
-                    <Background color="#ffffff" gap={40} size={1} style={{ opacity: 0.0 }} />
-                    <Controls className="!bg-card !border-white/10 !fill-gray-400 hover:!bg-white/5" />
-                </ReactFlow>
-            </div>
-
-            {/* RIGHT SIDEBAR - DETAILS PANEL (Slide-over) */}
-            <div className={`absolute right-0 top-0 h-full w-[400px] bg-card/95 backdrop-blur-2xl border-l border-white/10 shadow-2xl transform transition-transform duration-300 ease-out z-30 flex flex-col ${selectedNode ? 'translate-x-0' : 'translate-x-full'}`}>
-                {selectedNode ? (
-                    <>
-                        {/* Header */}
-                        <div className="p-6 border-b border-white/5 flex justify-between items-start">
-                            <div>
-                                <span className="text-[10px] font-bold uppercase tracking-widest text-primary mb-2 block">{selectedNode.type}</span>
-                                <h2 className="text-xl font-heading font-bold text-white leading-tight">{selectedNode.title || selectedNode.label}</h2>
-                            </div>
-                            <button onClick={() => setSelectedNode(null)} className="text-gray-500 hover:text-white transition-colors">
-                                <X size={24} />
+                        {roadmap.isOwner && (
+                            <button type="button" onClick={remove} disabled={busy === 'delete'} className={`btn w-full ${confirmDelete ? 'btn-danger bg-red-400/10' : 'btn-ghost text-faint'}`}>
+                                <IconTrash size={15} /> {confirmDelete ? 'Click again to delete for good' : 'Delete roadmap'}
                             </button>
-                        </div>
-
-                        {/* Content Scroll */}
-                        <div className="flex-1 overflow-y-auto p-6 space-y-8">
-
-                            {/* Time Allocation */}
-                            <div className="bg-white/5 rounded-xl p-4 border border-white/5 flex items-center gap-3">
-                                <div className="p-2 bg-primary/10 rounded-lg text-primary"><Clock size={20} /></div>
-                                <div>
-                                    <div className="text-xs text-gray-500 uppercase tracking-wider">Estimated Time</div>
-                                    <div className="text-sm font-bold text-white">{selectedNode.time_allocation || selectedNode.estimated_time}</div>
-                                </div>
-                            </div>
-
-                            {/* Detailed Notes */}
-                            <div>
-                                <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-                                    <BookOpen size={14} className="text-primary" /> Deep Dive
-                                </h3>
-                                <div className="text-gray-300 text-sm leading-7 font-light">
-                                    {selectedNode.detailedNotes || selectedNode.description || "No detailed notes available for this step."}
-                                </div>
-                            </div>
-
-                            {/* Outcomes */}
-                            {selectedNode.outcomes && (
-                                <div>
-                                    <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <Trophy size={14} className="text-yellow-500" /> Key Outcomes
-                                    </h3>
-                                    <div className="p-4 bg-gray-900 rounded-xl border border-white/5 text-sm text-gray-400">
-                                        {selectedNode.outcomes}
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Resources */}
-                            {selectedNode.resources && selectedNode.resources.length > 0 && (
-                                <div>
-                                    <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-                                        <ExternalLink size={14} className="text-blue-400" /> Resources
-                                    </h3>
-                                    <div className="space-y-2">
-                                        {selectedNode.resources.map((res, i) => (
-                                            <a
-                                                key={i}
-                                                href={res.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="block p-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 hover:border-primary/30 transition-all group"
-                                            >
-                                                <div className="flex items-center justify-between">
-                                                    <span className="text-sm font-medium text-gray-300 group-hover:text-white transition-colors">{res.label}</span>
-                                                    <ExternalLink size={12} className="text-gray-600 group-hover:text-primary transition-colors" />
-                                                </div>
-                                            </a>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    </>
-                ) : (
-                    <div className="flex-1 flex items-center justify-center text-gray-600 p-10 text-center">
-                        <div>
-                            <Layout size={48} className="mx-auto mb-4 opacity-20" />
-                            <p>Select a module from the roadmap to view detailed personalized guidance.</p>
-                        </div>
+                        )}
                     </div>
                 )}
-            </div>
 
-        </div >
+                {roadmap.expectationNote && (
+                    <div className="mt-8 rounded-lg border border-line bg-card p-4">
+                        <p className="eyebrow text-primary">Worth knowing</p>
+                        <p className="mt-2 text-sm leading-relaxed text-gray-300">{roadmap.expectationNote}</p>
+                    </div>
+                )}
+
+                {Array.isArray(roadmap.prerequisites) && roadmap.prerequisites.length > 0 && (
+                    <div className="mt-8">
+                        <p className="eyebrow">Before you start</p>
+                        <ul className="mt-3 space-y-1.5 text-sm text-gray-300">
+                            {roadmap.prerequisites.map((p) => (
+                                <li key={p} className="flex gap-2.5">
+                                    <span className="mt-[0.55rem] h-1 w-1 shrink-0 rounded-full bg-faint" aria-hidden="true" />
+                                    {p}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </aside>
+
+            <section className="mt-12 lg:mt-0" aria-label="Roadmap steps">
+                <div className="mb-6 flex items-center justify-between">
+                    <h2 className="text-xl font-medium">The plan</h2>
+                    <button
+                        type="button"
+                        onClick={() => setExpanded(allOpen ? new Set() : new Set(steps.map((_, i) => i)))}
+                        className="btn btn-ghost h-8 px-3 print:hidden"
+                    >
+                        {allOpen ? 'Collapse all' : 'Expand all'}
+                    </button>
+                </div>
+
+                <div className="space-y-10">
+                    {phases.map((phase, p) => {
+                        const hours = phase.items.reduce((sum, i) => sum + (Number(steps[i].estimated_hours) || 0), 0);
+                        return (
+                            <div key={`${phase.name}-${p}`}>
+                                {phase.name && (
+                                    <div className="mb-4 flex items-baseline gap-3 pl-12">
+                                        <span className="font-mono text-xs text-primary">Phase {p + 1}</span>
+                                        <h3 className="text-lg font-medium">{phase.name}</h3>
+                                        {hours > 0 && <span className="ml-auto font-mono text-xs text-faint">{hours} h</span>}
+                                    </div>
+                                )}
+                                <ol>
+                                    {phase.items.map((i) => (
+                                        <Step
+                                            key={i}
+                                            step={steps[i]}
+                                            index={i}
+                                            open={expanded.has(i)}
+                                            done={completed.includes(i)}
+                                            canTrack={canTrack}
+                                            onToggleOpen={toggleOpen}
+                                            onToggleDone={toggleDone}
+                                        />
+                                    ))}
+                                </ol>
+                            </div>
+                        );
+                    })}
+                </div>
+
+                <p className="mt-10 border-t border-line pt-5 text-xs leading-relaxed text-faint">
+                    {checkedOn
+                        ? `Resource links were checked on ${checkedOn}. `
+                        : 'This roadmap was made before links were checked automatically, so some links may be out of date. '}
+                    Plans are generated automatically. Treat this as a starting point and adjust it to what works for you.
+                </p>
+            </section>
+        </div>
     );
 };
 

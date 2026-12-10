@@ -1,23 +1,35 @@
 const { admin } = require('../config/firebase');
 
+const readToken = (req) => {
+    const header = req.headers.authorization || '';
+    return header.startsWith('Bearer ') ? header.slice(7) : null;
+};
+
 const verifyToken = async (req, res, next) => {
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ error: 'Unauthorized: No token provided' });
+    const token = readToken(req);
+    if (!token) {
+        return res.status(401).json({ error: 'Please sign in to continue.' });
     }
-
-    const token = authHeader.split('Bearer ')[1];
-
     try {
-        const decodedToken = await admin.auth().verifyIdToken(token);
-        req.user = decodedToken;
-        console.log(`[Auth] Verified User: ${req.user.uid}`);
+        req.user = await admin.auth().verifyIdToken(token);
         next();
     } catch (error) {
-        console.error("Error verifying token:", error);
-        return res.status(401).json({ error: 'Unauthorized: Invalid token' });
+        console.warn('[auth] rejected token:', error.code || error.message);
+        return res.status(401).json({ error: 'Your session has expired. Please sign in again.' });
     }
 };
 
-module.exports = verifyToken;
+// For routes anyone can read: attaches req.user when a valid token is sent, never blocks.
+const optionalAuth = async (req, res, next) => {
+    const token = readToken(req);
+    if (token) {
+        try {
+            req.user = await admin.auth().verifyIdToken(token);
+        } catch {
+            req.user = undefined;
+        }
+    }
+    next();
+};
+
+module.exports = { verifyToken, optionalAuth };

@@ -1,138 +1,115 @@
-import React, { useState, useEffect } from 'react';
-import { X, Key, Save, Trash2, Check } from 'lucide-react';
-
-import { useAuth } from '../contexts/AuthContext';
-import axios from 'axios';
+import React, { useEffect, useRef, useState } from 'react';
+import api, { errorMessage } from '../lib/api';
+import { useToast } from './Toast';
+import { IconClose, IconKey } from './Icons';
 
 const SettingsModal = ({ isOpen, onClose }) => {
-    const [apiKey, setApiKey] = useState('');
-    const [saved, setSaved] = useState(false);
-    const { currentUser } = useAuth();
+    const toast = useToast();
+    const inputRef = useRef(null);
+    const [status, setStatus] = useState(null); // { hasKey, last4 }
+    const [key, setKey] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
 
     useEffect(() => {
-        if (isOpen) {
-            const localKey = localStorage.getItem('user_gemini_key');
-            if (localKey) {
-                setApiKey(localKey);
-            } else if (currentUser) {
-                // Try fetching from DB if not in local
-                const fetchKey = async () => {
-                    try {
-                        const token = await currentUser.getIdToken();
-                        const res = await axios.get('/api/user/key', {
-                            headers: { Authorization: `Bearer ${token}` }
-                        });
-                        if (res.data.key) {
-                            setApiKey(res.data.key);
-                            localStorage.setItem('user_gemini_key', res.data.key);
-                        }
-                    } catch (e) {
-                        console.error("Failed to fetch key", e);
-                    }
-                };
-                fetchKey();
-            }
-        }
-    }, [isOpen, currentUser]);
-
-    const handleSave = async () => {
-        if (apiKey.trim()) {
-            const key = apiKey.trim();
-            localStorage.setItem('user_gemini_key', key);
-
-            // Persist to DB
-            if (currentUser) {
-                try {
-                    const token = await currentUser.getIdToken();
-                    await axios.post('/api/user/key', { key }, {
-                        headers: { Authorization: `Bearer ${token}` }
-                    });
-                } catch (e) {
-                    console.error("Failed to save key to DB", e);
-                }
-            }
-
-            setSaved(true);
-            setTimeout(() => setSaved(false), 2000);
-        }
-    };
-
-    const handleClear = async () => {
-        localStorage.removeItem('user_gemini_key');
-        setApiKey('');
-
-        // Optional: We could also delete from DB, but usually keeping it in DB 
-        // while clearing local is fine, or we can clear DB too.
-        // For now, let's clear DB to be "true clear".
-        if (currentUser) {
-            try {
-                const token = await currentUser.getIdToken();
-                await axios.post('/api/user/key', { key: '' }, { // Send empty to clear? Or separate delete endpoint?
-                    headers: { Authorization: `Bearer ${token}` } // Controller saves whatever we send.
-                });
-            } catch (e) { console.error("Failed to clear DB key", e); }
-        }
-
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-    };
+        if (!isOpen) return undefined;
+        setKey('');
+        setError('');
+        api.get('/user/key').then((res) => setStatus(res.data)).catch(() => setStatus({ hasKey: false }));
+        inputRef.current?.focus();
+        const onKey = (e) => e.key === 'Escape' && onClose();
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [isOpen, onClose]);
 
     if (!isOpen) return null;
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-            <div className="bg-[#0f1115] border border-white/10 rounded-2xl w-full max-w-md relative overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
+    const save = async (e) => {
+        e.preventDefault();
+        if (!key.trim()) return;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await api.put('/user/key', { key: key.trim() });
+            setStatus(res.data);
+            setKey('');
+            toast('Key saved. Your next roadmaps will use it.');
+        } catch (err) {
+            setError(errorMessage(err));
+        } finally {
+            setBusy(false);
+        }
+    };
 
-                {/* Header */}
-                <div className="flex items-center justify-between p-6 border-b border-white/5">
-                    <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                        <Key className="text-primary" size={20} /> API Settings
+    const remove = async () => {
+        setBusy(true);
+        try {
+            const res = await api.delete('/user/key');
+            setStatus(res.data);
+            toast('Key removed. The shared key will be used.');
+        } catch (err) {
+            setError(errorMessage(err));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+            <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="w-full max-w-md rounded-lg border border-line bg-card shadow-2xl shadow-black/60">
+                <div className="flex items-center justify-between border-b border-line px-5 py-4">
+                    <h2 id="settings-title" className="flex items-center gap-2 text-lg font-medium">
+                        <IconKey size={18} className="text-primary" /> Gemini API key
                     </h2>
-                    <button
-                        onClick={onClose}
-                        className="p-2 hover:bg-white/10 rounded-full transition-colors text-gray-400 hover:text-white"
-                    >
-                        <X size={20} />
+                    <button type="button" onClick={onClose} className="btn btn-ghost h-8 w-8 px-0" aria-label="Close">
+                        <IconClose size={18} />
                     </button>
                 </div>
 
-                {/* Body */}
-                <div className="p-6 space-y-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium text-gray-400">Your Gemini API Key (Optional)</label>
-                        <p className="text-xs text-gray-500">
-                            Provide your own key to use your own quota. If empty, the app uses the host's key.
-                            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline ml-1">
-                                Get a key here
-                            </a>.
-                        </p>
+                <form onSubmit={save} className="space-y-4 p-5">
+                    <p className="text-sm leading-relaxed text-muted">
+                        Optional. Roadmaps are generated with a shared key. If you add your own key, your roadmaps use your own
+                        Google quota instead. It is stored encrypted and is never shown again.{' '}
+                        <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                            Get a key from Google AI Studio
+                        </a>
+                    </p>
+
+                    <div className="rounded-md border border-line bg-dark px-3 py-2.5 text-sm">
+                        {status === null ? (
+                            <span className="text-faint">Checking…</span>
+                        ) : status.hasKey ? (
+                            <span className="text-gray-200">Using your key ending in <span className="font-mono text-primary">{status.last4}</span></span>
+                        ) : (
+                            <span className="text-muted">Using the shared key</span>
+                        )}
+                    </div>
+
+                    <div>
+                        <label htmlFor="api-key" className="eyebrow mb-2 block">{status?.hasKey ? 'Replace key' : 'Your key'}</label>
                         <input
+                            id="api-key"
+                            ref={inputRef}
                             type="password"
-                            value={apiKey}
-                            onChange={(e) => setApiKey(e.target.value)}
-                            placeholder="AIzaSy..."
-                            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-600 focus:outline-none focus:border-primary/50 transition-all font-mono text-sm"
+                            autoComplete="off"
+                            value={key}
+                            onChange={(e) => setKey(e.target.value)}
+                            placeholder="Paste your Gemini API key"
+                            className="input font-mono"
                         />
                     </div>
 
-                    {/* Actions */}
-                    <div className="flex gap-3 pt-2">
-                        {apiKey && (
-                            <button
-                                onClick={handleClear}
-                                className="flex-1 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/20 font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2"
-                            >
-                                <Trash2 size={18} /> Clear
-                            </button>
+                    {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+
+                    <div className="flex gap-3 pt-1">
+                        {status?.hasKey && (
+                            <button type="button" onClick={remove} disabled={busy} className="btn btn-danger flex-1">Remove key</button>
                         )}
-                        <button
-                            onClick={handleSave}
-                            className="flex-1 bg-primary hover:bg-primary-hover text-black font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2"
-                        >
-                            {saved ? <Check size={18} /> : <Save size={18} />} {saved ? "Saved!" : "Save Key"}
+                        <button type="submit" disabled={busy || !key.trim()} className="btn btn-primary flex-1">
+                            {busy ? 'Checking key…' : 'Save key'}
                         </button>
                     </div>
-                </div>
+                </form>
             </div>
         </div>
     );

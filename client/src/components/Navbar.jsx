@@ -1,80 +1,100 @@
-import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { LogOut, Plus, Search, User } from 'lucide-react';
+import { useToast } from './Toast';
+import Logo from './Logo';
+import { IconPlus, IconLogOut, IconBook } from './Icons';
+
+const navLinkClass = ({ isActive }) =>
+    `rounded-md px-2 py-2 text-sm sm:px-3 transition-colors ${isActive ? 'text-white' : 'text-muted hover:text-white'}`;
 
 const Navbar = () => {
     const { currentUser, login, logout } = useAuth();
     const navigate = useNavigate();
+    const toast = useToast();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const menuRef = useRef(null);
 
-    const handleAuth = async () => {
-        if (currentUser) {
-            try {
-                await logout();
-                navigate('/');
-            } catch (error) {
-                console.error("Failed to log out", error);
-            }
-        } else {
-            try {
-                await login();
-            } catch (error) {
-                console.error("Failed to log in", error);
-            }
+    useEffect(() => {
+        if (!menuOpen) return undefined;
+        const close = (e) => {
+            if (e.type === 'keydown' ? e.key === 'Escape' : !menuRef.current?.contains(e.target)) setMenuOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [menuOpen]);
+
+    const handleLogin = async () => {
+        try {
+            await login();
+        } catch (err) {
+            toast(err.message, 'error');
         }
     };
 
+    const handleLogout = async () => {
+        setMenuOpen(false);
+        await logout();
+        navigate('/');
+    };
+
     return (
-        <nav className="border-b border-gray-800 bg-dark/50 backdrop-blur-md sticky top-0 z-50">
-            <div className="max-w-7xl mx-auto px-6 lg:px-8">
-                <div className="flex items-center justify-between h-20">
-                    <Link to="/" className="flex items-center gap-3 group">
-                        <div className="w-10 h-10 bg-primary/10 border border-primary/20 rounded-xl flex items-center justify-center text-primary group-hover:scale-105 transition-transform duration-300">
-                            <div className="w-5 h-5 border-2 border-primary rounded-sm transform rotate-45"></div>
-                        </div>
-                        <span className="font-heading font-bold text-xl tracking-wide text-white group-hover:text-primary transition-colors">
-                            ROADMAP<span className="text-primary">.GEN</span>
-                        </span>
+        <header className="sticky top-0 z-40 border-b border-line bg-dark print:hidden">
+            <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+                <Link to="/" aria-label="Roadmap.Gen home">
+                    <Logo />
+                </Link>
+
+                <div className="flex items-center gap-0.5 sm:gap-2">
+                    <NavLink to="/browse" className={navLinkClass}>Explore</NavLink>
+                    <Link to="/create" className="btn btn-primary ml-1 h-9 px-2.5 sm:px-4" aria-label="New roadmap">
+                        <IconPlus size={15} />
+                        <span className="hidden sm:inline">New roadmap</span>
                     </Link>
 
-                    <div className="flex items-center gap-6">
-                        <Link to="/browse" className="text-sm font-medium text-gray-400 hover:text-primary transition-colors uppercase tracking-wider">
-                            Explore
-                        </Link>
-
-                        {currentUser ? (
-                            <div className="relative group">
-                                <button className="flex items-center gap-3 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-primary/50 px-4 py-2 rounded-xl transition-all">
-                                    <img src={currentUser.photoURL} alt="Profile" className="w-8 h-8 rounded-full border border-black/20" />
-                                    <span className="text-sm font-bold text-white hidden md:block">{currentUser.displayName?.split(' ')[0]}</span>
-                                </button>
-
-                                {/* Dropdown */}
-                                <div className="absolute right-0 mt-2 w-48 bg-card border border-white/10 rounded-xl shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all transform origin-top-right z-50">
-                                    <Link to="/profile" className="block px-4 py-3 text-sm text-gray-300 hover:bg-white/5 hover:text-white first:rounded-t-xl transition-colors">
-                                        My Profile
+                    {currentUser ? (
+                        <div className="relative ml-1" ref={menuRef}>
+                            <button
+                                type="button"
+                                onClick={() => setMenuOpen((open) => !open)}
+                                aria-haspopup="menu"
+                                aria-expanded={menuOpen}
+                                className="grid h-9 w-9 place-items-center overflow-hidden rounded-full border border-line hover:border-line-strong"
+                            >
+                                {currentUser.photoURL ? (
+                                    <img src={currentUser.photoURL} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                                ) : (
+                                    <span className="text-sm font-medium text-white">{(currentUser.displayName || '?')[0]}</span>
+                                )}
+                                <span className="sr-only">Account menu</span>
+                            </button>
+                            {menuOpen && (
+                                <div role="menu" className="absolute right-0 mt-2 w-56 overflow-hidden rounded-md border border-line bg-card shadow-xl shadow-black/50">
+                                    <div className="border-b border-line px-4 py-3">
+                                        <p className="truncate text-sm font-medium text-white">{currentUser.displayName}</p>
+                                        <p className="truncate text-xs text-muted">{currentUser.email}</p>
+                                    </div>
+                                    <Link role="menuitem" to="/profile" onClick={() => setMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-200 hover:bg-raised">
+                                        <IconBook size={15} /> My roadmaps
                                     </Link>
-                                    <button
-                                        onClick={handleAuth}
-                                        className="w-full text-left px-4 py-3 text-sm text-red-400 hover:bg-white/5 hover:text-red-300 last:rounded-b-xl transition-colors border-t border-white/5"
-                                    >
-                                        Logout
+                                    <button role="menuitem" type="button" onClick={handleLogout} className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-raised">
+                                        <IconLogOut size={15} /> Sign out
                                     </button>
                                 </div>
-                            </div>
-                        ) : (
-                            <button
-                                onClick={handleAuth}
-                                className="flex items-center gap-2 bg-primary text-black px-6 py-2.5 rounded-lg hover:bg-white transition-all font-bold text-sm tracking-wide shadow-[0_0_20px_rgba(255,215,0,0.1)] hover:shadow-[0_0_30px_rgba(255,215,0,0.3)]"
-                            >
-                                <User size={16} />
-                                <span>LOGIN</span>
-                            </button>
-                        )}
-                    </div>
+                            )}
+                        </div>
+                    ) : (
+                        <button type="button" onClick={handleLogin} className="btn btn-ghost h-9 px-2 sm:px-3">
+                            Sign in
+                        </button>
+                    )}
                 </div>
-            </div>
-        </nav>
+            </nav>
+        </header>
     );
 };
 

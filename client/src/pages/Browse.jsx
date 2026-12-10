@@ -1,98 +1,94 @@
-import React, { useEffect, useState } from 'react';
-import axios from 'axios';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Clock, BookOpen, User, Heart } from 'lucide-react';
+import api, { errorMessage } from '../lib/api';
+import { LEVELS } from '../lib/options';
+import usePageTitle from '../lib/usePageTitle';
+import RoadmapCard, { RoadmapCardSkeleton } from '../components/RoadmapCard';
+import { IconSearch } from '../components/Icons';
+
+const SORTS = {
+    newest: { label: 'Newest', compare: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') },
+    liked: { label: 'Most liked', compare: (a, b) => b.likes - a.likes },
+    viewed: { label: 'Most viewed', compare: (a, b) => b.views - a.views },
+};
 
 const Browse = () => {
-    const [roadmaps, setRoadmaps] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [searchTerm, setSearchTerm] = useState('');
+    usePageTitle('Explore');
+    const [roadmaps, setRoadmaps] = useState(null);
+    const [error, setError] = useState('');
+    const [query, setQuery] = useState('');
+    const [level, setLevel] = useState('All');
+    const [sort, setSort] = useState('newest');
 
-    useEffect(() => {
-        const fetchRoadmaps = async () => {
-            try {
-                const res = await axios.get('/api/public');
-                setRoadmaps(res.data);
-            } catch (err) {
-                console.error("Failed to fetch roadmaps", err);
-            } finally {
-                setLoading(false);
-            }
-        };
-        fetchRoadmaps();
-    }, []);
+    const load = () => {
+        setError('');
+        setRoadmaps(null);
+        api.get('/public')
+            .then((res) => setRoadmaps(res.data))
+            .catch((err) => {
+                setError(errorMessage(err, "Couldn't load roadmaps."));
+                setRoadmaps([]);
+            });
+    };
+    useEffect(load, []);
 
-    const filteredRoadmaps = roadmaps.filter(r =>
-        r.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.topic?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const visible = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        return (roadmaps || [])
+            .filter((r) => level === 'All' || r.level === level)
+            .filter((r) => !q || [r.title, r.topic, r.description].some((f) => f?.toLowerCase().includes(q)))
+            .sort(SORTS[sort].compare);
+    }, [roadmaps, query, level, sort]);
 
     return (
-        <div className="max-w-7xl mx-auto">
-            <div className="text-center mb-12">
-                <h1 className="text-4xl font-bold mb-4">Community Roadmaps</h1>
-                <p className="text-gray-400 mb-8">Explore learning paths created by the community.</p>
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+            <h1 className="text-4xl font-medium tracking-tight">Explore roadmaps</h1>
+            <p className="mt-3 max-w-2xl text-muted">Plans shared by other learners. Open one to follow it and track your progress.</p>
 
-                <div className="max-w-xl mx-auto relative group">
-                    <div className="absolute -inset-1 bg-gradient-to-r from-primary to-secondary rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-200"></div>
-                    <div className="relative flex items-center bg-gray-900 border border-gray-800 rounded-xl p-2 shadow-2xl">
-                        <Search className="text-gray-400 ml-3" size={20} />
-                        <input
-                            type="text"
-                            className="w-full bg-transparent text-white p-3 focus:outline-none placeholder-gray-600"
-                            placeholder="Search by topic or title..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                        />
-                    </div>
+            <div className="mt-8 flex flex-col gap-3 md:flex-row md:items-center">
+                <div className="relative flex-1">
+                    <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+                    <label htmlFor="search" className="sr-only">Search roadmaps</label>
+                    <input id="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by skill or title" className="input pl-9" />
                 </div>
+                <div className="grid grid-cols-2 gap-1 rounded-md border border-line bg-card p-1 sm:flex" role="group" aria-label="Filter by level">
+                    {['All', ...LEVELS.map((l) => l.value)].map((l) => (
+                        <button
+                            key={l}
+                            type="button"
+                            onClick={() => setLevel(l)}
+                            aria-pressed={level === l}
+                            className={`rounded px-3 py-1.5 text-sm transition-colors ${level === l ? 'bg-raised text-white' : 'text-muted hover:text-white'}`}
+                        >
+                            {l}
+                        </button>
+                    ))}
+                </div>
+                <label htmlFor="sort" className="sr-only">Sort</label>
+                <select id="sort" value={sort} onChange={(e) => setSort(e.target.value)} className="input w-auto md:w-44">
+                    {Object.entries(SORTS).map(([value, s]) => <option key={value} value={value}>{s.label}</option>)}
+                </select>
             </div>
 
-            {loading ? (
-                <div className="text-center py-20">Loading community roadmaps...</div>
-            ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {filteredRoadmaps.length > 0 ? (
-                        filteredRoadmaps.map((roadmap) => (
-                            <Link key={roadmap.id} to={`/roadmap/${roadmap.id}`} className="block h-full">
-                                <div className="h-full bg-gray-900 border border-gray-800 rounded-2xl p-6 hover:border-gray-600 transition-all hover:-translate-y-1 flex flex-col">
-                                    <div className="flex justify-between items-start mb-4">
-                                        <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${roadmap.level === 'Beginner' ? 'bg-green-500/10 text-green-500' :
-                                            roadmap.level === 'Intermediate' ? 'bg-yellow-500/10 text-yellow-500' :
-                                                'bg-red-500/10 text-red-500'
-                                            }`}>
-                                            {roadmap.level}
-                                        </span>
-                                        {/* <span className="text-gray-500 text-xs">{new Date(roadmap.createdAt).toLocaleDateString()}</span> */}
-                                    </div>
+            {error && (
+                <div role="alert" className="mt-8 flex items-center justify-between rounded-md border border-red-400/30 bg-red-400/5 p-4 text-sm text-red-200">
+                    {error}
+                    <button type="button" onClick={load} className="btn btn-secondary h-9">Try again</button>
+                </div>
+            )}
 
-                                    <h3 className="text-xl font-bold mb-2 line-clamp-2">{roadmap.title}</h3>
-                                    <p className="text-gray-400 text-sm mb-6 line-clamp-3 flex-grow">{roadmap.description}</p>
+            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {roadmaps === null
+                    ? Array.from({ length: 6 }, (_, i) => <RoadmapCardSkeleton key={i} />)
+                    : visible.map((r) => <RoadmapCard key={r.id} roadmap={r} />)}
+            </div>
 
-                                    <div className="flex items-center justify-between text-sm text-gray-500 pt-4 border-t border-gray-800">
-                                        <div className="flex items-center gap-4">
-                                            <div className="flex items-center gap-1">
-                                                <BookOpen size={14} />
-                                                {roadmap.steps?.length || 0}
-                                            </div>
-                                            <div className="flex items-center gap-1">
-                                                <Clock size={14} />
-                                                {roadmap.estimated_total_time}
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-1 text-primary font-medium">
-                                            <Heart size={14} className={roadmap.likes > 0 ? "fill-primary" : ""} />
-                                            {roadmap.likes || 0}
-                                        </div>
-                                    </div>
-                                </div>
-                            </Link>
-                        ))
-                    ) : (
-                        <div className="col-span-full text-center py-20 text-gray-500">
-                            No roadmaps found matching your search.
-                        </div>
-                    )}
+            {roadmaps !== null && !error && visible.length === 0 && (
+                <div className="mt-4 rounded-lg border border-dashed border-line p-12 text-center">
+                    <p className="text-muted">{roadmaps.length ? 'No roadmaps match your search.' : 'Nothing has been shared yet.'}</p>
+                    <Link to={query ? `/create?topic=${encodeURIComponent(query)}` : '/create'} className="btn btn-primary mt-5 h-auto min-h-10 max-w-full whitespace-normal py-2 text-center">
+                        {query ? `Make a roadmap for "${query.trim().slice(0, 40)}"` : 'Make a roadmap'}
+                    </Link>
                 </div>
             )}
         </div>

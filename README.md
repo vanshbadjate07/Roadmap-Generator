@@ -1,116 +1,92 @@
-# 🗺️ AI Roadmap Generator & Community Platform
+# Roadmap.Gen
 
-## 🚀 Overview
+Roadmap.Gen turns "I want to learn X" into a study plan you can follow. You pick a skill, your level, how long you have and how many hours a day you can give it. The app builds a step-by-step roadmap with a day-by-day schedule, a project or checkpoint in every phase, and resource links that have been checked before you see them.
 
-**Roadmap.Gen** is a scalable, AI-powered educational platform designed to help learners master any skill. By leveraging **Google's Gemini AI**, it generates personalized, week-by-week learning paths tailored to the user's level (Beginner, Intermediate, Advanced) and time availability.
+Live site: https://roadmap-generator-seven.vercel.app
 
-Beyond generation, it features a **Social Community** where users can share their roadmaps, view trending paths, and clone them to their own collection.
+## What it does
 
----
+- **Plans that fit your time.** Every step has an hour estimate. The server scales them to the time you said you have (for example 30 days × 2 h = 60 h) and works out the day ranges itself, so the schedule always adds up.
+- **Checked links.** Every resource link is opened on the server before the roadmap is shown. Dead pages, soft 404s and redirects to a homepage are removed. YouTube links show the real video title and channel. A step with no working link gets a search link instead of a made-up one.
+- **Honest scope.** If the time is too short for the goal (job-ready DSA in 7 hours, say), the plan says so instead of pretending.
+- **Progress tracking.** Tick off steps as you go. Progress is saved to your account.
+- **Sharing.** Roadmaps are private until you publish them. Published roadmaps appear on Explore, where others can like them, save them and track their own progress.
+- **Your own key (optional).** Users can add their own Gemini API key in Settings. It is stored encrypted on the server and only its last four characters are ever shown.
 
-## ✨ Key Features
+## How it is built
 
-### 🧠 AI Intelligence
-*   **Dynamic Generation**: Creates detailed, day-by-day study plans using Gemini Pro.
-*   **Customization**: Users specify Duration (e.g., "1 Month"), Commitment (e.g., "2 hours/day"), and Goal ("Mastery" vs "Project").
-*   **BYOK (Bring Your Own Key)**: A cost-efficient architecture where users can calculate generation costs on their own API quota via the Settings panel.
+| Part | Stack |
+| --- | --- |
+| Client | React 18, Vite, Tailwind CSS, React Router, Firebase Auth (Google sign-in) |
+| Server | Node.js, Express, Firebase Admin (Firestore), Gemini REST API |
+| Hosting | Client on Vercel, server on Render |
 
-### 🌐 Community & Social
-*   **Public Feed**: Algorithms sort trending roadmaps by recency and popularity.
-*   **Interaction**: Users can "Save" roadmaps to their profile or "Clone" them to customize further.
-*   **Live Updates**: optimized caching ensures new posts appear immediately.
+### Generation flow
 
-### ⚡ Performance & Scale
-*   **Tech Stack**: Built on the **MERN** stack (MongoDB replaced by Firestore for scale).
-*   **Edge Caching**: In-memory server caching for high-traffic public feeds.
-*   **Security**: Firebase Auth integration with protected routes and header-based API key validation.
+1. The client sends the plan details with the user's Firebase ID token.
+2. The server validates the input and asks Gemini for a roadmap using a fixed JSON schema.
+3. Gemini calls go through a failover queue: models are tried in `GEMINI_MODELS` order and keys in `GEMINI_API_KEYS` rotate. A key that hits its limit rests for a minute, and a model that stops responding for 20 seconds is dropped for the next one. If every model is busy, the list is tried again after a short pause.
+4. The server rescales the hours to the user's budget, builds the schedule and checks every link.
+5. The finished roadmap is returned as a signed draft. Saving sends it back untouched, and the server only stores it if the signature matches, so a client can't save content the server didn't generate.
 
----
+### API
 
-## 🛠️ Technical Architecture
+All routes are under `/api`. Routes that need sign-in take a Firebase ID token in `Authorization: Bearer <token>`.
 
-The application follows a **Decoupled Client-Server Architecture** ensuring scalability for millions of concurrent users.
+| Method | Route | Sign-in | What it does |
+| --- | --- | --- | --- |
+| POST | `/generate` | Yes | Generate a draft roadmap |
+| POST | `/save` | Yes | Save a signed draft |
+| GET | `/public` | No | Published roadmaps (summaries) |
+| GET | `/library` | Yes | Your created and saved roadmaps, with progress |
+| GET | `/roadmaps/:id` | Optional | One roadmap (private ones only for their owner) |
+| POST | `/roadmaps/:id/publish` | Yes | Owner: make public or private |
+| POST | `/roadmaps/:id/like` | Yes | Like or unlike |
+| POST | `/roadmaps/:id/bookmark` | Yes | Save or unsave |
+| POST | `/roadmaps/:id/view` | No | Count a view |
+| POST | `/roadmaps/:id/clone` | Yes | Copy to your account |
+| PUT | `/roadmaps/:id/progress` | Yes | Save completed steps |
+| DELETE | `/roadmaps/:id` | Yes | Owner: delete |
+| GET, PUT, DELETE | `/user/key` | Yes | Your saved Gemini key |
+| GET | `/health` | No | Health check |
 
-### Frontend (Client)
-*   **Framework**: React (Vite) - For lightning-fast rendering.
-*   **Styling**: TailwindCSS - Mobile-responsive, dark-mode first design.
-*   **State Management**: React Context API (Auth) + LocalStorage (Settings).
-*   **Security**: Securely manages user sessions via Firebase SDK.
+## Running it locally
 
-### Backend (Server)
-*   **Runtime**: Node.js & Express.
-*   **Database**: Google Firestore (NoSQL) - Chosen for its ability to handle massive real-time data sync.
-*   **AI Service**: Integration with Google Gemini API using a fallback key mechanism (Server Key vs. User Key).
-*   **Middleware**: Custom authentication middleware to verify Firebase tokens.
+You need Node.js 18 or newer, a Firebase project with Google sign-in and Firestore enabled, and at least one Gemini API key from https://aistudio.google.com/app/apikey.
 
----
+```bash
+git clone https://github.com/vanshbadjate07/Roadmap-Generator.git
+cd Roadmap-Generator
+```
 
-## ⚙️ How It Works (Logic Flow)
+**Server**
 
-1.  **Auth Layer**: User logs in via Google. Firebase returns a secure token.
-2.  **Generation Request**:
-    *   User inputs topic ("Python").
-    *   Client checks for a Custom API Key in `localStorage`.
-    *   Request sent to Backend with Token + optional API Key.
-3.  **AI Processing**:
-    *   Server validates Token.
-    *   Constructs a complex prompt for Gemini.
-    *   Parses the unstructured AI response into strict JSON.
-4.  **Data Persistence**:
-    *   Roadmap is saved to Firestore with `authorId`.
-    *   If "Posted to Community", `isPublic` flag is set to true.
+```bash
+cd server
+npm install
+cp .env.example .env   # then fill in the values
+npm run dev            # http://localhost:5001
+```
 
----
+`APP_SECRET` is required and must be at least 32 characters. The server won't start without it. All variables are explained in `server/.env.example`.
 
-## 🚀 Getting Started
+**Client**
 
-### Prerequisites
-*   Node.js (v18+)
-*   Firebase Account
-*   Google Gemini API Key
+```bash
+cd client
+npm install
+cp .env.example .env   # add your Firebase web config
+npm run dev            # http://localhost:5173
+```
 
-### Installation
+Leave `VITE_API_URL` empty locally. Vite forwards `/api` to the server on port 5001.
 
-1.  **Clone the Repo**
-    ```bash
-    git clone https://github.com/vanshbadjate07/Roadmap-Generator.git
-    cd Roadmap-Generator
-    ```
+## Deploying
 
-2.  **Setup Backend**
-    ```bash
-    cd server
-    npm install
-    # Create .env file with:
-    # GEMINI_API_KEY=your_key
-    # FIREBASE_SERVICE_ACCOUNT_KEY={...json...}
-    npm run dev
-    ```
+- **Server (Render):** set the variables from `server/.env.example`, and set `ALLOWED_ORIGINS` to your frontend URL.
+- **Client (Vercel):** set the variables from `client/.env.example`, with `VITE_API_URL` pointing at the server. `client/vercel.json` sends every route to the app, so links like `/roadmap/abc` open directly.
+- Add the frontend domain to Firebase Authentication > Settings > Authorized domains.
 
-3.  **Setup Frontend**
-    ```bash
-    cd client
-    npm install
-    # Create .env file with:
-    # VITE_API_URL=http://localhost:5001
-    npm run dev
-    ```
+## License
 
----
-
-## 🤝 Contributing
-
-This project is open for contributions!
-1.  Fork the Project
-2.  Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3.  Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4.  Push to the Branch (`git push origin feature/AmazingFeature`)
-5.  Open a Pull Request
-
----
-
-## 🛡️ License
-
-Distributed under the MIT License. See `LICENSE` for more information.
-
----
+MIT

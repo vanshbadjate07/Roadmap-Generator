@@ -1,5 +1,8 @@
 # Dependencies
 node_modules/
+venv/
+__pycache__/
+*.pyc
 
 # Environment variables
 .env
@@ -21,6 +24,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 debug_output.txt
+final_debug.log
 
 # OS
 .DS_Store
@@ -29,6 +33,7 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+.claude/
 
 # User Private Docs
 DEPLOYMENT.md
