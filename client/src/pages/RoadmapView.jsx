@@ -4,6 +4,7 @@ import api, { errorMessage } from '../lib/api';
 import { clearDraft, readDraft } from '../lib/draft';
 import { GOAL_LABEL, durationLabel } from '../lib/options';
 import usePageTitle from '../lib/usePageTitle';
+import { takeRoadmapSeed } from '../lib/seed';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/Toast';
 import ProgressBar from '../components/ProgressBar';
@@ -188,6 +189,7 @@ const RoadmapView = () => {
     const [busy, setBusy] = useState(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const pendingSave = useRef(null);
+    const seededId = useRef(null);
 
     usePageTitle(roadmap?.title || (isPreview ? 'Draft roadmap' : 'Roadmap'));
 
@@ -211,13 +213,23 @@ const RoadmapView = () => {
 
         let cancelled = false;
         setLoadError(null);
+        const seed = takeRoadmapSeed(id);
+        if (seed) {
+            seededId.current = id;
+            setRoadmap(seed);
+            openFirstUnfinished(seed.steps, []);
+        } else if (seededId.current !== id) {
+            seededId.current = null;
+        }
         api.get(`/roadmaps/${id}`)
             .then((res) => {
                 if (cancelled) return;
                 const data = res.data;
                 setRoadmap(data);
                 setCompleted(data.completed || []);
-                openFirstUnfinished(data.steps || [], data.completed || []);
+                if (seededId.current !== id || data.completed?.length) {
+                    openFirstUnfinished(data.steps || [], data.completed || []);
+                }
 
                 const viewedKey = `viewed:${id}`;
                 if (data.isPublic && !data.isOwner && !sessionStorage.getItem(viewedKey)) {
@@ -226,7 +238,10 @@ const RoadmapView = () => {
                 }
             })
             .catch((err) => {
-                if (!cancelled) setLoadError(err.response?.status === 404 ? 'notfound' : errorMessage(err));
+                // A roadmap already shown from the embedded copy stays on screen.
+                if (!cancelled && seededId.current !== id) {
+                    setLoadError(err.response?.status === 404 ? 'notfound' : errorMessage(err));
+                }
             });
         return () => {
             cancelled = true;
